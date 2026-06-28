@@ -1,0 +1,14 @@
+# Build-Verzeichnisse (cmake -B ...)
+build/
+build32/
+build64/
+dist/
+
+# Visual Studio
+*.user
+.vs/
+
+# Compiled binaries in build subdirs (nicht in dist/)
+*.lib
+*.exp
+*.pdb
