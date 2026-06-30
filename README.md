@@ -4,11 +4,12 @@ A [Total Commander](https://www.ghisler.com/) WLX Lister plugin that renders Mar
 
 ## Features
 
-- Full Markdown rendering — headings, paragraphs, bold/italic, inline code, links, lists, blockquotes, horizontal rules, fenced code blocks
+- Full Markdown rendering — headings, paragraphs, bold/italic, inline code, links, lists, blockquotes, horizontal rules, tables, fenced code blocks
 - Syntax highlighting for C/C++, C#, Java, Kotlin, JavaScript, TypeScript, Python, Rust, Go, SQL, Bash, PowerShell and more
 - [Catppuccin Mocha](https://github.com/catppuccin/catppuccin) dark color theme
 - DPI-aware layout that adapts to your display scaling
 - Re-renders automatically when the Lister window is resized
+- Search the rendered text via TC's Lister search bar (Ctrl+F, F3, F7)
 - Right-click context menu to copy selected text
 - ESC key closes the Lister as expected
 
