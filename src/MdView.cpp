@@ -27,10 +27,15 @@ static void EnsureRichEdit()
 static LRESULT CALLBACK RichEditSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                           UINT_PTR /*uid*/, DWORD_PTR /*data*/)
 {
-    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
-        HWND container = GetParent(hwnd);
-        if (container) PostMessage(GetParent(container), WM_KEYDOWN, VK_ESCAPE, lp);
-        return 0;
+    if (msg == WM_KEYDOWN) {
+        // ESC und Zifferntasten 1-8 an TC weiterleiten (View-Modus-Wechsel)
+        bool forward = (wp == VK_ESCAPE) ||
+                       (wp >= L'1' && wp <= L'8');
+        if (forward) {
+            HWND tc = GetParent(GetParent(hwnd));
+            if (tc) PostMessage(tc, msg, wp, lp);
+            return 0;
+        }
     }
     if (msg == WM_CONTEXTMENU) {
         HMENU hMenu = CreatePopupMenu();

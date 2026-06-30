@@ -21,7 +21,8 @@ public:
     MdView& operator=(const MdView&) = delete;
 
     void LoadFile(const std::wstring& path);
-    HWND Hwnd() const { return m_hwnd; }
+    HWND Hwnd()       const { return m_hwnd; }
+    HWND RichEditHwnd() const { return m_richEdit; }
 
 private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
