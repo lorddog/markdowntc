@@ -33,6 +33,7 @@ struct Frame {
 struct ParseState {
     std::vector<Frame> stack;   // stack.back() = aktueller Container
     std::vector<Span>  spans;   // aktive Inline-Attribute (als Stack interpretiert)
+    bool inThead = false;       // innerhalb MD_BLOCK_THEAD?
 
     // Häufig benötigte Hilfsmethoden
     Frame& top()  { return stack.back(); }
@@ -142,6 +143,30 @@ static int cb_enter_block(MD_BLOCKTYPE type, void* detail, void* ud)
         s.pushFrame(std::move(hdr));
         break;
     }
+    case MD_BLOCK_TABLE: {
+        auto* d = static_cast<MD_BLOCK_TABLE_DETAIL*>(detail);
+        Block hdr; hdr.kind = BlockKind::Table; hdr.colCount = (int)d->col_count;
+        s.pushFrame(std::move(hdr));
+        break;
+    }
+    case MD_BLOCK_THEAD:
+        s.inThead = true;
+        break;
+    case MD_BLOCK_TBODY:
+        s.inThead = false;
+        break;
+    case MD_BLOCK_TR: {
+        Block hdr; hdr.kind = BlockKind::TableRow; hdr.tableHeader = s.inThead;
+        s.pushFrame(std::move(hdr));
+        break;
+    }
+    case MD_BLOCK_TH:
+    case MD_BLOCK_TD: {
+        auto* d = static_cast<MD_BLOCK_TD_DETAIL*>(detail);
+        Block b; b.kind = BlockKind::TableCell; b.align = (CellAlign)d->align;
+        s.addLeaf(std::move(b));
+        break;
+    }
     default: break;
     }
     return 0;
@@ -158,8 +183,13 @@ static int cb_leave_block(MD_BLOCKTYPE type, void* /*detail*/, void* ud)
     case MD_BLOCK_UL:
     case MD_BLOCK_OL:
     case MD_BLOCK_LI:
+    case MD_BLOCK_TABLE:
+    case MD_BLOCK_TR:
         s.popAndCommit();
         break;
+    case MD_BLOCK_THEAD:
+    case MD_BLOCK_TBODY:
+        break; // kein eigener Frame, kein Wert zu committen
     default:
         s.top().textIdx = -1; // Blatt-Block beendet
         break;

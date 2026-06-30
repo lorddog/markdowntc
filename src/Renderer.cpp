@@ -127,7 +127,8 @@ static int RenderSpans(HDC hdc,
                        const std::vector<Span>& spans,
                        int x0, int y0, int availW,
                        COLORREF forceFg,
-                       bool measure)
+                       bool measure,
+                       CellAlign align = CellAlign::Default)
 {
     if (spans.empty()) return g_fonts.lineH;
 
@@ -162,37 +163,46 @@ static int RenderSpans(HDC hdc,
     }
 
     // Wörter in Zeilen umbrechen
-    int totalH = 0;
-    int lineX  = x0;
-    int lineY  = y0;
-    int lineH  = g_fonts.lineH;
-
+    int lineH = g_fonts.lineH;
+    std::vector<std::vector<Word>> lines;
+    lines.emplace_back();
+    int lineW = 0;
     for (auto& w : words) {
-        int neededW = w.w;
-        bool wrap = (lineX + neededW > x0 + availW) && (lineX > x0);
-        if (wrap) {
-            lineX  = x0;
-            lineY += lineH;
-            totalH += lineH;
-        }
-
-        if (!measure) {
-            HFONT f    = PickFont(w.bold, w.italic, w.code);
-            HFONT prev = (HFONT)SelectObject(hdc, f);
-            SetTextColor(hdc, w.fg);
-            if (w.bg != CLR_INVALID) {
-                SetBkColor(hdc, w.bg);
-                SetBkMode(hdc, OPAQUE);
-            } else {
-                SetBkMode(hdc, TRANSPARENT);
-            }
-            TextOutW(hdc, lineX, lineY, w.text.c_str(), (int)w.text.size());
-            SelectObject(hdc, prev);
-        }
-        lineX += neededW;
+        bool wrap = (lineW + w.w > availW) && (lineW > 0);
+        if (wrap) { lines.emplace_back(); lineW = 0; }
+        lines.back().push_back(w);
+        lineW += w.w;
     }
-    totalH += lineH;
-    return totalH;
+
+    if (!measure) {
+        int lineY = y0;
+        for (auto& line : lines) {
+            int lineWidth = 0;
+            for (auto& w : line) lineWidth += w.w;
+
+            int lineX = x0;
+            if (align == CellAlign::Center) lineX = x0 + std::max(0, (availW - lineWidth) / 2);
+            else if (align == CellAlign::Right) lineX = x0 + std::max(0, availW - lineWidth);
+
+            for (auto& w : line) {
+                HFONT f    = PickFont(w.bold, w.italic, w.code);
+                HFONT prev = (HFONT)SelectObject(hdc, f);
+                SetTextColor(hdc, w.fg);
+                if (w.bg != CLR_INVALID) {
+                    SetBkColor(hdc, w.bg);
+                    SetBkMode(hdc, OPAQUE);
+                } else {
+                    SetBkMode(hdc, TRANSPARENT);
+                }
+                TextOutW(hdc, lineX, lineY, w.text.c_str(), (int)w.text.size());
+                SelectObject(hdc, prev);
+                lineX += w.w;
+            }
+            lineY += lineH;
+        }
+    }
+
+    return (int)lines.size() * lineH;
 }
 
 // ── Code-Block zeichnen ────────────────────────────────────────────────────────
@@ -273,6 +283,74 @@ static int RenderRule(HDC hdc, int x, int y, int w, bool measure)
     return g_fonts.lineH;
 }
 
+// ── Tabelle zeichnen ────────────────────────────────────────────────────────────
+static int RenderTable(HDC hdc, const Block& b, int x, int y, int w, bool measure)
+{
+    int colCount = b.colCount > 0 ? b.colCount
+                 : (b.children.empty() ? 0 : (int)b.children[0].children.size());
+    if (colCount <= 0) return 0;
+
+    std::vector<int> colX(colCount + 1);
+    for (int i = 0; i <= colCount; ++i)
+        colX[i] = x + (w * i) / colCount;
+
+    HFONT prevFont = (HFONT)SelectObject(hdc, g_fonts.regular);
+    int curY = y;
+
+    for (const auto& row : b.children) {
+        HFONT rowFont = row.tableHeader ? g_fonts.bold : g_fonts.regular;
+        SelectObject(hdc, rowFont);
+
+        int rowH = 0;
+        for (int c = 0; c < colCount && c < (int)row.children.size(); ++c) {
+            int cellW = std::max(colX[c + 1] - colX[c] - Theme::TABLE_PAD_X * 2, 1);
+            rowH = std::max(rowH, RenderSpans(hdc, row.children[c].spans, 0, 0, cellW, 0, true));
+        }
+        rowH += Theme::TABLE_PAD_Y * 2;
+
+        if (!measure) {
+            if (row.tableHeader) {
+                RECT bg = { colX[0], curY, colX[colCount], curY + rowH };
+                HBRUSH br = CreateSolidBrush(Theme::TABLE_HEADER_BG);
+                FillRect(hdc, &bg, br);
+                DeleteObject(br);
+            }
+            for (int c = 0; c < colCount && c < (int)row.children.size(); ++c) {
+                const Block& cell = row.children[c];
+                int cellX = colX[c] + Theme::TABLE_PAD_X;
+                int cellW = std::max(colX[c + 1] - colX[c] - Theme::TABLE_PAD_X * 2, 1);
+                SelectObject(hdc, rowFont);
+                RenderSpans(hdc, cell.spans, cellX, curY + Theme::TABLE_PAD_Y, cellW, 0, false, cell.align);
+            }
+
+            HPEN pen = CreatePen(PS_SOLID, 1, Theme::TABLE_BORDER);
+            HPEN prevPen = (HPEN)SelectObject(hdc, pen);
+            for (int c = 0; c <= colCount; ++c) {
+                MoveToEx(hdc, colX[c], curY, nullptr);
+                LineTo(hdc, colX[c], curY + rowH);
+            }
+            MoveToEx(hdc, colX[0], curY + rowH - 1, nullptr);
+            LineTo(hdc, colX[colCount], curY + rowH - 1);
+            SelectObject(hdc, prevPen);
+            DeleteObject(pen);
+        }
+
+        curY += rowH;
+    }
+
+    if (!measure) {
+        HPEN pen = CreatePen(PS_SOLID, 1, Theme::TABLE_BORDER);
+        HPEN prevPen = (HPEN)SelectObject(hdc, pen);
+        MoveToEx(hdc, x, y, nullptr);
+        LineTo(hdc, x + w, y);
+        SelectObject(hdc, prevPen);
+        DeleteObject(pen);
+    }
+
+    SelectObject(hdc, prevFont);
+    return curY - y;
+}
+
 // ── Vorwärtsdeklaration ────────────────────────────────────────────────────────
 static int RenderBlockInternal(HDC hdc, const Block& b, int x, int y, int w, int indent, bool measure);
 
@@ -325,6 +403,9 @@ static int RenderBlockInternal(HDC hdc, const Block& b, int x, int y, int w, int
 
     case BlockKind::Rule:
         return RenderRule(hdc, x, y, w, measure);
+
+    case BlockKind::Table:
+        return RenderTable(hdc, b, x, y, w, measure);
 
     case BlockKind::Quote: {
         int innerX = x + Theme::QUOTE_BAR_W + Theme::QUOTE_INDENT;

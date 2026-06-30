@@ -21,6 +21,7 @@ public:
     MdView& operator=(const MdView&) = delete;
 
     void LoadFile(const std::wstring& path);
+    bool SearchText(const std::wstring& text, int searchParameter);
     HWND Hwnd()       const { return m_hwnd; }
     HWND RichEditHwnd() const { return m_richEdit; }
 

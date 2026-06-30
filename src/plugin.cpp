@@ -99,6 +99,25 @@ int __stdcall ListLoadNextW(HWND /*ParentWin*/, HWND ListWin, WCHAR* FileToLoad,
     return LISTPLUGIN_OK;
 }
 
+int __stdcall ListSearchText(HWND ListWin, char* SearchString, int SearchParameter)
+{
+    if (!SearchString || SearchString[0] == '\0') return LISTPLUGIN_ERROR;
+    int n = MultiByteToWideChar(CP_ACP, 0, SearchString, -1, nullptr, 0);
+    if (n <= 0) return LISTPLUGIN_ERROR;
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_ACP, 0, SearchString, -1, w.data(), n);
+    if (!w.empty() && w.back() == L'\0') w.pop_back();
+    return ListSearchTextW(ListWin, w.data(), SearchParameter);
+}
+
+int __stdcall ListSearchTextW(HWND ListWin, WCHAR* SearchString, int SearchParameter)
+{
+    if (!SearchString || SearchString[0] == L'\0') return LISTPLUGIN_ERROR;
+    MdView* view = GetView(ListWin);
+    if (!view) return LISTPLUGIN_ERROR;
+    return view->SearchText(SearchString, SearchParameter) ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
+}
+
 int __stdcall ListSendCommand(HWND ListWin, int Command, int Parameter)
 {
     MdView* view = GetView(ListWin);

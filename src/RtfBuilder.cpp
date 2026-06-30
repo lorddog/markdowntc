@@ -137,6 +137,56 @@ static int g_cellWidthTwips = 9000; // wird in BuildRtf gesetzt
 
 static std::string block_to_rtf(const Block& b, int depth = 0);
 
+static std::string table_to_rtf(const Block& b)
+{
+    int colCount = b.colCount > 0 ? b.colCount
+                 : (b.children.empty() ? 0 : (int)b.children[0].children.size());
+    if (colCount <= 0) return {};
+
+    const int total = g_cellWidthTwips;
+    std::vector<int> cellx(colCount);
+    for (int i = 0; i < colCount; ++i)
+        cellx[i] = total * (i + 1) / colCount;
+
+    auto rtfAlign = [](CellAlign a) -> const char* {
+        switch (a) {
+        case CellAlign::Center: return "\\qc";
+        case CellAlign::Right:  return "\\qr";
+        default:                return "\\ql";
+        }
+    };
+
+    std::string out;
+    for (const auto& row : b.children) {
+        out += "\\trowd\\trgaph0\\trleft0\r\n";
+        for (int c = 0; c < colCount; ++c) {
+            out += "\\clbrdrt\\brdrs\\brdrw10\\brdrcf"; out += std::to_string(Ci::SURFACE);
+            out += "\\clbrdrb\\brdrs\\brdrw10\\brdrcf"; out += std::to_string(Ci::SURFACE);
+            out += "\\clbrdrl\\brdrs\\brdrw10\\brdrcf"; out += std::to_string(Ci::SURFACE);
+            out += "\\clbrdrr\\brdrs\\brdrw10\\brdrcf"; out += std::to_string(Ci::SURFACE);
+            out += "\r\n\\clpadt60\\clpadb60\\clpadl120\\clpadr120"
+                   "\\clpadft3\\clpadfb3\\clpadfl3\\clpadfr3\r\n";
+            if (row.tableHeader) {
+                out += "\\clcbpat"; out += std::to_string(Ci::CODE_BG);
+            }
+            out += "\\cellx"; out += std::to_string(cellx[c]); out += "\r\n";
+        }
+        for (int c = 0; c < colCount; ++c) {
+            const Block* cell = (c < (int)row.children.size()) ? &row.children[c] : nullptr;
+            out += "\\pard\\intbl";
+            out += rtfAlign(cell ? cell->align : CellAlign::Default);
+            out += "\\sb0\\sa0\\f0\\fs24\\cf"; out += std::to_string(Ci::FG); out += ' ';
+            if (row.tableHeader) out += "\\b ";
+            if (cell) out += spans_to_rtf(cell->spans);
+            if (row.tableHeader) out += "\\b0 ";
+            out += "\\cell\r\n";
+        }
+        out += "\\row\r\n";
+    }
+    out += "\\pard\\sb60\\sa0\\f0\\fs6 \\par\r\n";
+    return out;
+}
+
 static std::string heading_to_rtf(const Block& b)
 {
     std::string out;
@@ -352,6 +402,9 @@ static std::string block_to_rtf(const Block& b, int depth)
 
     case BlockKind::Rule:
         return rule_to_rtf();
+
+    case BlockKind::Table:
+        return table_to_rtf(b);
 
     case BlockKind::Quote:
         return quote_to_rtf(b);

@@ -41,6 +41,8 @@ __declspec(dllexport) void __stdcall ListCloseWindow(HWND ListWin);
 __declspec(dllexport) void __stdcall ListGetDetectString(char* DetectString, int maxlen);
 __declspec(dllexport) int  __stdcall ListLoadNext(HWND ParentWin, HWND ListWin, char* FileToLoad, int ShowFlags);
 __declspec(dllexport) int  __stdcall ListLoadNextW(HWND ParentWin, HWND ListWin, WCHAR* FileToLoad, int ShowFlags);
+__declspec(dllexport) int  __stdcall ListSearchText(HWND ListWin, char* SearchString, int SearchParameter);
+__declspec(dllexport) int  __stdcall ListSearchTextW(HWND ListWin, WCHAR* SearchString, int SearchParameter);
 __declspec(dllexport) int  __stdcall ListSendCommand(HWND ListWin, int Command, int Parameter);
 __declspec(dllexport) void __stdcall ListSetDefaultParams(ListDefaultParamStruct* dps);
 #ifdef __cplusplus

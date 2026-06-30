@@ -30,8 +30,14 @@ enum class BlockKind {
     OList,      // ordered list  (children = Items)
     Item,       // list item (children = sub-blocks)
     Rule,       // horizontal rule
+    Table,      // Tabelle (children = TableRow)
+    TableRow,   // Tabellenzeile (children = TableCell)
+    TableCell,  // Tabellenzelle (spans = Inhalt)
     Blank,      // Leerzeile
 };
+
+// Spaltenausrichtung einer Tabellenzelle (entspricht MD_ALIGN aus md4c)
+enum class CellAlign { Default = 0, Left = 1, Center = 2, Right = 3 };
 
 struct Block {
     BlockKind kind      = BlockKind::Blank;
@@ -42,7 +48,10 @@ struct Block {
     std::wstring language;             // FencedCode
     std::wstring codeText;             // FencedCode: vollständiger Text (UTF-16)
     std::vector<Span>  spans;          // Inline-Inhalt für Text-Blöcke
-    std::vector<Block> children;       // Nested blocks (Quote, List, Items)
+    std::vector<Block> children;       // Nested blocks (Quote, List, Items, Table)
+    int       colCount  = 0;           // Table: Anzahl Spalten
+    bool      tableHeader = false;     // TableRow: gehört zur Kopfzeile
+    CellAlign align     = CellAlign::Default; // TableCell: Spaltenausrichtung
 };
 
 using Document = std::vector<Block>;

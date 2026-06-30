@@ -9,11 +9,13 @@
 #include "Parser.h"
 #include "RtfBuilder.h"
 #include "Theme.h"
+#include "listplug.h"
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <richedit.h>
 #include <commctrl.h>
+#include <commdlg.h>
 
 extern HINSTANCE g_hInst;
 
@@ -23,14 +25,19 @@ static void EnsureRichEdit()
     if (!g_hMsftedit) g_hMsftedit = LoadLibraryW(L"Msftedit.dll");
 }
 
-// ── Subklasse: ESC-Taste weiterleiten + Kontextmenü ──────────────────────────
+// ── Subklasse: Tasten weiterleiten + Kontextmenü ─────────────────────────────
 static LRESULT CALLBACK RichEditSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                           UINT_PTR /*uid*/, DWORD_PTR /*data*/)
 {
     if (msg == WM_KEYDOWN) {
-        // ESC und Zifferntasten 1-8 an TC weiterleiten (View-Modus-Wechsel)
+        bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        // ESC, Zifferntasten 1-8 (View-Modus-Wechsel) sowie Strg+F/F3/F7
+        // (Lister-Suchleiste) an TC weiterleiten, statt sie im RichEdit
+        // verpuffen zu lassen.
         bool forward = (wp == VK_ESCAPE) ||
-                       (wp >= L'1' && wp <= L'8');
+                       (wp >= L'1' && wp <= L'8') ||
+                       (wp == VK_F3) || (wp == VK_F7) ||
+                       (ctrl && wp == L'F');
         if (forward) {
             HWND tc = GetParent(GetParent(hwnd));
             if (tc) PostMessage(tc, msg, wp, lp);
@@ -176,6 +183,47 @@ void MdView::LoadFile(const std::wstring& path)
     m_doc = ParseMarkdown(utf8);
     m_lastWidth = 0;
     Render();
+}
+
+// ── Suche (von TCs Lister-Suchleiste via ListSearchText[W] aufgerufen) ──────────
+bool MdView::SearchText(const std::wstring& text, int searchParameter)
+{
+    if (!m_richEdit || text.empty()) return false;
+
+    bool backwards = (searchParameter & lcs_backwards) != 0;
+
+    DWORD findFlags = 0;
+    if (searchParameter & lcs_matchcase)  findFlags |= FR_MATCHCASE;
+    if (searchParameter & lcs_wholewords) findFlags |= FR_WHOLEWORD;
+    if (!backwards) findFlags |= FR_DOWN;
+
+    GETTEXTLENGTHEX gtl = { GTL_NUMCHARS, CP_ACP };
+    LONG textLen = (LONG)SendMessage(m_richEdit, EM_GETTEXTLENGTHEX, (WPARAM)&gtl, 0);
+
+    FINDTEXTEXW ft = {};
+    ft.lpstrText = text.c_str();
+
+    if (searchParameter & lcs_findfirst) {
+        ft.chrg.cpMin = backwards ? textLen : 0;
+        ft.chrg.cpMax = backwards ? 0 : textLen;
+    } else {
+        CHARRANGE cur = {};
+        SendMessage(m_richEdit, EM_EXGETSEL, 0, (LPARAM)&cur);
+        if (backwards) {
+            ft.chrg.cpMin = cur.cpMin;
+            ft.chrg.cpMax = 0;
+        } else {
+            ft.chrg.cpMin = cur.cpMax;
+            ft.chrg.cpMax = textLen;
+        }
+    }
+
+    LRESULT pos = SendMessage(m_richEdit, EM_FINDTEXTEXW, findFlags, (LPARAM)&ft);
+    if (pos < 0) return false;
+
+    SendMessage(m_richEdit, EM_EXSETSEL, 0, (LPARAM)&ft.chrgText);
+    SendMessage(m_richEdit, EM_SCROLLCARET, 0, 0);
+    return true;
 }
 
 // ── Fenster-Proc ──────────────────────────────────────────────────────────────

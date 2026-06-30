@@ -45,4 +45,8 @@ namespace Theme {
     constexpr int QUOTE_BAR_W     = 3;
     constexpr int QUOTE_INDENT    = 16;
     constexpr int LIST_INDENT     = 20;
+    constexpr int TABLE_PAD_X     = 8;
+    constexpr int TABLE_PAD_Y     = 4;
+    constexpr COLORREF TABLE_BORDER    = RGB(0x45, 0x47, 0x5a); // surface1
+    constexpr COLORREF TABLE_HEADER_BG = RGB(0x31, 0x32, 0x44); // surface0
 }
