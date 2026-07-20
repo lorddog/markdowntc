@@ -43,6 +43,8 @@ target_link_libraries(MarkdownTC PRIVATE
   gdi32
   user32
   comctl32
+  shlwapi
+  shell32
 )
 
 target_compile_definitions(MarkdownTC PRIVATE

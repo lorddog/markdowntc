@@ -102,7 +102,21 @@ static std::string spans_to_rtf(const std::vector<Span>& spans)
 {
     std::string out;
     for (const auto& sp : spans) {
-        bool grp = sp.bold || sp.italic || sp.code || sp.link;
+        // Links: echtes RTF-Hyperlink-Feld, damit RichEdit beim Klick eine
+        // EN_LINK-Benachrichtigung inkl. Ziel-URL liefert.
+        if (sp.link) {
+            out += "{\\field{\\*\\fldinst{HYPERLINK \"";
+            out += escape(sp.linkTarget);
+            out += "\"}}{\\fldrslt{\\cf"; out += std::to_string(Ci::LINK); out += "\\ul ";
+            if (sp.bold && sp.italic) out += "\\b\\i ";
+            else if (sp.bold)         out += "\\b ";
+            else if (sp.italic)       out += "\\i ";
+            out += escape(sp.text);
+            out += "}}}";
+            continue;
+        }
+
+        bool grp = sp.bold || sp.italic || sp.code;
         if (grp) out += '{';
 
         if (sp.code) {
@@ -116,9 +130,6 @@ static std::string spans_to_rtf(const std::vector<Span>& spans)
             if (sp.bold && sp.italic) out += "\\b\\i ";
             else if (sp.bold)         out += "\\b ";
             else if (sp.italic)       out += "\\i ";
-            if (sp.link) {
-                out += "\\cf"; out += std::to_string(Ci::LINK); out += ' ';
-            }
         }
 
         out += escape(sp.text);

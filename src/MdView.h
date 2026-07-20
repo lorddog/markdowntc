@@ -8,7 +8,9 @@
 #pragma once
 #include "Document.h"
 #include <windows.h>
+#include <richedit.h>
 #include <string>
+#include <vector>
 
 class MdView {
 public:
@@ -22,10 +24,16 @@ public:
 
     void LoadFile(const std::wstring& path);
     bool SearchText(const std::wstring& text, int searchParameter);
+    bool GoBack(); // Vorherige Datei (samt Scrollposition) wiederherstellen
     HWND Hwnd()       const { return m_hwnd; }
     HWND RichEditHwnd() const { return m_richEdit; }
 
 private:
+    struct NavEntry {
+        std::wstring path;
+        POINT        scroll = {};
+    };
+
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT HandleMessage(HWND, UINT, WPARAM, LPARAM);
 
@@ -33,10 +41,15 @@ private:
     void StreamRtf(const std::string& rtf);
     int  CellWidthTwips() const;
 
+    void HandleLinkClick(const CHARRANGE& chrg);
+    std::wstring ResolveLinkPath(const std::wstring& target) const;
+
     HWND     m_hwnd      = nullptr;
     HWND     m_richEdit  = nullptr;
     Document m_doc;
     int      m_lastWidth = 0;
+    std::wstring m_currentPath;
+    std::vector<NavEntry> m_backStack;
 
     static constexpr wchar_t CLASS_NAME[] = L"MarkdownTCView";
 };

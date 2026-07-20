@@ -16,6 +16,9 @@
 #include <richedit.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <windowsx.h>
+#include <shlwapi.h>
+#include <shellapi.h>
 
 extern HINSTANCE g_hInst;
 
@@ -27,9 +30,16 @@ static void EnsureRichEdit()
 
 // ── Subklasse: Tasten weiterleiten + Kontextmenü ─────────────────────────────
 static LRESULT CALLBACK RichEditSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
-                                          UINT_PTR /*uid*/, DWORD_PTR /*data*/)
+                                          UINT_PTR /*uid*/, DWORD_PTR data)
 {
+    auto* view = reinterpret_cast<MdView*>(data);
+
     if (msg == WM_KEYDOWN) {
+        // Gibt es eine Link-Navigationshistorie, springt ESC zunächst zurück,
+        // statt den Lister zu schließen.
+        if (wp == VK_ESCAPE && view && view->GoBack())
+            return 0;
+
         bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         // ESC, Zifferntasten 1-8 (View-Modus-Wechsel) sowie Strg+F/F3/F7
         // (Lister-Suchleiste) an TC weiterleiten, statt sie im RichEdit
@@ -43,6 +53,11 @@ static LRESULT CALLBACK RichEditSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             if (tc) PostMessage(tc, msg, wp, lp);
             return 0;
         }
+    }
+    // Maus-"Zurück"-Taste (XBUTTON1) springt in der Link-Historie zurück.
+    if (msg == WM_XBUTTONUP) {
+        if (GET_XBUTTON_WPARAM(wp) == XBUTTON1 && view && view->GoBack())
+            return TRUE;
     }
     if (msg == WM_CONTEXTMENU) {
         HMENU hMenu = CreatePopupMenu();
@@ -63,6 +78,25 @@ static LRESULT CALLBACK RichEditSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         return 0;
     }
     return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+// ── Markdown-Datei laden und parsen ──────────────────────────────────────────
+static bool LoadMarkdownDoc(const std::wstring& path, Document& outDoc)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    std::string utf8 = ss.str();
+
+    if (utf8.size() >= 3 &&
+        (unsigned char)utf8[0] == 0xEF &&
+        (unsigned char)utf8[1] == 0xBB &&
+        (unsigned char)utf8[2] == 0xBF)
+        utf8.erase(0, 3);
+
+    outDoc = ParseMarkdown(utf8);
+    return true;
 }
 
 // ── RTF-Stream-Callback ───────────────────────────────────────────────────────
@@ -117,8 +151,8 @@ MdView::MdView(HWND parent)
     SendMessage(m_richEdit, EM_SETMARGINS,
         EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(24, 24));
 
-    SetWindowSubclass(m_richEdit, RichEditSubclass, 1, 0);
-    SendMessage(m_richEdit, EM_SETEVENTMASK, 0, ENM_NONE);
+    SetWindowSubclass(m_richEdit, RichEditSubclass, 1, reinterpret_cast<DWORD_PTR>(this));
+    SendMessage(m_richEdit, EM_SETEVENTMASK, 0, ENM_LINK);
 }
 
 MdView::~MdView()
@@ -167,22 +201,159 @@ void MdView::Render()
 // ── Datei laden ───────────────────────────────────────────────────────────────
 void MdView::LoadFile(const std::wstring& path)
 {
+    // Öffentlicher Einstiegspunkt (TC lädt eine neue Datei) — Link-Historie verwerfen.
+    m_backStack.clear();
+
     if (!m_richEdit) return;
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    std::string utf8 = ss.str();
+    if (!LoadMarkdownDoc(path, m_doc)) return;
 
-    if (utf8.size() >= 3 &&
-        (unsigned char)utf8[0] == 0xEF &&
-        (unsigned char)utf8[1] == 0xBB &&
-        (unsigned char)utf8[2] == 0xBF)
-        utf8.erase(0, 3);
-
-    m_doc = ParseMarkdown(utf8);
+    m_currentPath = path;
     m_lastWidth = 0;
     Render();
+}
+
+// ── Ziel eines Markdown-Links zu einem absoluten Pfad auflösen ────────────────
+std::wstring MdView::ResolveLinkPath(const std::wstring& target) const
+{
+    if (target.empty() || m_currentPath.empty()) return {};
+    // Externe URLs / Anker / mailto nicht als Datei behandeln.
+    if (target.find(L"://") != std::wstring::npos) return {};
+    if (target.front() == L'#') return {};
+    if (_wcsnicmp(target.c_str(), L"mailto:", 7) == 0) return {};
+
+    // Anker-Anteil (nach '#') für die Dateiauflösung abschneiden.
+    std::wstring rel = target;
+    size_t hash = rel.find(L'#');
+    if (hash != std::wstring::npos) rel.erase(hash);
+    if (rel.empty()) return {};
+
+    wchar_t dir[MAX_PATH];
+    wcsncpy_s(dir, m_currentPath.c_str(), _TRUNCATE);
+    PathRemoveFileSpecW(dir);
+
+    wchar_t combined[MAX_PATH];
+    if (!PathCombineW(combined, dir, rel.c_str())) return {};
+
+    DWORD attr = GetFileAttributesW(combined);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY))
+        return {};
+    return combined;
+}
+
+// ── Klick auf einen Hyperlink im RichEdit ─────────────────────────────────────
+void MdView::HandleLinkClick(const CHARRANGE& chrg)
+{
+    if (!m_richEdit) return;
+
+    CHARRANGE prevSel = {};
+    SendMessage(m_richEdit, EM_EXGETSEL, 0, (LPARAM)&prevSel);
+
+    CHARRANGE sel = chrg;
+    SendMessage(m_richEdit, EM_EXSETSEL, 0, (LPARAM)&sel);
+
+    std::string rtfOut;
+    EDITSTREAM es = {};
+    es.dwCookie = (DWORD_PTR)&rtfOut;
+    es.pfnCallback = [](DWORD_PTR cookie, LPBYTE buf, LONG cb, LONG* pcb) -> DWORD {
+        auto* s = reinterpret_cast<std::string*>(cookie);
+        s->append(reinterpret_cast<char*>(buf), cb);
+        *pcb = cb;
+        return 0;
+    };
+    SendMessage(m_richEdit, EM_STREAMOUT, SF_RTF | SFF_SELECTION, (LPARAM)&es);
+
+    SendMessage(m_richEdit, EM_EXSETSEL, 0, (LPARAM)&prevSel);
+
+    size_t p = rtfOut.find("HYPERLINK");
+    if (p == std::string::npos) return;
+    p = rtfOut.find('"', p);
+    if (p == std::string::npos) return;
+    ++p;
+
+    std::wstring target;
+    while (p < rtfOut.size() && rtfOut[p] != '"') {
+        if (rtfOut[p] == '\\' && p + 1 < rtfOut.size()) {
+            char c = rtfOut[p + 1];
+            if (c == '\\' || c == '{' || c == '}') {
+                target.push_back((wchar_t)(unsigned char)c);
+                p += 2;
+                continue;
+            }
+            if (c == 'u') {
+                size_t q = p + 2;
+                bool neg = false;
+                if (q < rtfOut.size() && rtfOut[q] == '-') { neg = true; ++q; }
+                int val = 0;
+                size_t digitsStart = q;
+                while (q < rtfOut.size() && isdigit((unsigned char)rtfOut[q])) { val = val * 10 + (rtfOut[q] - '0'); ++q; }
+                if (q > digitsStart) {
+                    if (neg) val = -val;
+                    target.push_back((wchar_t)(short)val);
+                    if (q < rtfOut.size() && rtfOut[q] == ' ') ++q;
+                    // Fallback-Zeichen (durch \uc1 genau eins) überspringen.
+                    if (q < rtfOut.size()) ++q;
+                    p = q;
+                    continue;
+                }
+            }
+            if (c == '\'' && p + 3 < rtfOut.size() &&
+                isxdigit((unsigned char)rtfOut[p + 2]) && isxdigit((unsigned char)rtfOut[p + 3])) {
+                // \'hh — Byte im aktuellen ANSI-Codepage (Standard: Windows-1252)
+                char hex[3] = { rtfOut[p + 2], rtfOut[p + 3], '\0' };
+                unsigned char byte = (unsigned char)strtol(hex, nullptr, 16);
+                wchar_t wc = 0;
+                MultiByteToWideChar(1252, 0, (char*)&byte, 1, &wc, 1);
+                target.push_back(wc);
+                p += 4;
+                continue;
+            }
+        }
+        target.push_back((wchar_t)(unsigned char)rtfOut[p]);
+        ++p;
+    }
+    if (target.empty()) return;
+
+    if (target.find(L"://") != std::wstring::npos ||
+        _wcsnicmp(target.c_str(), L"mailto:", 7) == 0) {
+        ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+
+    std::wstring resolved = ResolveLinkPath(target);
+    if (resolved.empty()) return;
+
+    Document newDoc;
+    if (!LoadMarkdownDoc(resolved, newDoc)) return;
+
+    NavEntry cur;
+    cur.path = m_currentPath;
+    SendMessage(m_richEdit, EM_GETSCROLLPOS, 0, (LPARAM)&cur.scroll);
+    m_backStack.push_back(std::move(cur));
+
+    m_doc = std::move(newDoc);
+    m_currentPath = resolved;
+    m_lastWidth = 0;
+    Render();
+}
+
+// ── Zurück zur vorherigen Datei (ESC / Maus-Zurück-Taste) ─────────────────────
+bool MdView::GoBack()
+{
+    if (m_backStack.empty() || !m_richEdit) return false;
+
+    NavEntry prev = std::move(m_backStack.back());
+    m_backStack.pop_back();
+
+    Document newDoc;
+    if (!LoadMarkdownDoc(prev.path, newDoc)) return false;
+
+    m_doc = std::move(newDoc);
+    m_currentPath = prev.path;
+    m_lastWidth = 0;
+    Render();
+
+    SendMessage(m_richEdit, EM_SETSCROLLPOS, 0, (LPARAM)&prev.scroll);
+    return true;
 }
 
 // ── Suche (von TCs Lister-Suchleiste via ListSearchText[W] aufgerufen) ──────────
@@ -263,6 +434,22 @@ LRESULT MdView::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_ERASEBKGND:
         return 1;
+
+    case WM_NOTIFY: {
+        auto* nm = reinterpret_cast<NMHDR*>(lp);
+        if (nm->code == EN_LINK) {
+            auto* el = reinterpret_cast<ENLINK*>(lp);
+            if (el->msg == WM_LBUTTONUP) {
+                HandleLinkClick(el->chrg);
+                return TRUE;
+            }
+            if (el->msg == WM_SETCURSOR) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+        }
+        break;
+    }
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }

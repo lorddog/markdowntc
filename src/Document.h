@@ -17,6 +17,7 @@ struct Span {
     bool italic      = false;
     bool code        = false; // Inline-Code
     bool link        = false;
+    std::wstring linkTarget;  // Link: href/Ziel (Datei, URL, ...)
     COLORREF color   = 0;    // 0 = Theme-Default verwenden
 };
 

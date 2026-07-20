@@ -74,7 +74,7 @@ struct ParseState {
             if (a.bold)   s.bold   = true;
             if (a.italic) s.italic = true;
             if (a.code)   s.code   = true;
-            if (a.link)   s.link   = true;
+            if (a.link)   { s.link = true; s.linkTarget = a.linkTarget; }
             if (a.color)  s.color  = a.color;
         }
         return s;
@@ -208,7 +208,7 @@ static int cb_enter_span(MD_SPANTYPE type, void* detail, void* ud)
     case MD_SPAN_A: {
         auto* d = static_cast<MD_SPAN_A_DETAIL*>(detail);
         attr.link = true; attr.color = Theme::LINK;
-        (void)d;
+        attr.linkTarget = ToWide(d->href.text, d->href.size);
         break;
     }
     default: break;

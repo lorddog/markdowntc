@@ -10,6 +10,7 @@ A [Total Commander](https://www.ghisler.com/) WLX Lister plugin that renders Mar
 - DPI-aware layout that adapts to your display scaling
 - Re-renders automatically when the Lister window is resized
 - Search the rendered text via TC's Lister search bar (Ctrl+F, F3, F7)
+- Click links to other Markdown files to open them in the same Lister window; go back with ESC or the mouse "back" button (external links and `mailto:` open in the default browser/app)
 - Right-click context menu to copy selected text
 - ESC key closes the Lister as expected
 
